@@ -2340,6 +2340,14 @@ static void audio_pts_dejitter_reset(AudioPtsDejitter_t *s)
 	s->avIdx      = 0;
 }
 
+/* FFmpeg before 6.1 names the profiles FF_PROFILE_* only */
+#ifndef AV_PROFILE_AAC_LD
+#define AV_PROFILE_AAC_LD FF_PROFILE_AAC_LD
+#endif
+#ifndef AV_PROFILE_AAC_ELD
+#define AV_PROFILE_AAC_ELD FF_PROFILE_AAC_ELD
+#endif
+
 static int32_t audio_frame_samples(const AVPacket *packet, AVStream *stream, int32_t *sampleRate)
 {
 	static const int32_t adtsSampleRates[] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
