@@ -776,6 +776,54 @@ next_line:
 	}
 }
 
+/* collect the audio rendition playlists ('#EXT-X-MEDIA ... URI="..."') of a
+ * master playlist; an audio rendition can be encrypted with its own key */
+static void hls_collect_audio_uris(const char *text, char cands[][CENC_HLS_URL_SIZE],
+                                   int *n_cands, const char *base_url)
+{
+	const char *p = text;
+
+	if (text == NULL || n_cands == NULL)
+		return;
+
+	while (*p != '\0')
+	{
+		const char *eol = strchr(p, '\n');
+		const char *lim = (eol != NULL) ? eol : p + strlen(p);
+
+		if (lim > p && lim[-1] == '\r')
+			lim--;
+
+		if (lim > p && strncmp(p, "#EXT-X-MEDIA", 12) == 0 && strstr(p, "TYPE=AUDIO") != NULL)
+		{
+			const char *u = strstr(p, "URI=\"");
+			const char *q;
+
+			if (u != NULL && u < lim)
+			{
+				u += 5;   /* after 'URI="' */
+				q = strchr(u, '"');
+				if (q != NULL && q < lim && q > u)
+				{
+					char rel[CENC_HLS_URL_SIZE];
+					size_t n = (size_t)(q - u);
+
+					if (n < sizeof(rel))
+					{
+						memcpy(rel, u, n);
+						rel[n] = '\0';
+						add_candidate(cands, n_cands, base_url, rel);
+					}
+				}
+			}
+		}
+
+		if (eol == NULL)
+			break;
+		p = eol + 1;
+	}
+}
+
 static int collect_from_hls(const char *uri, CencCollect_t *c)
 {
 	char *pl_text = NULL;
@@ -787,14 +835,16 @@ static int collect_from_hls(const char *uri, CencCollect_t *c)
 
 	hls_extract_pssh(pl_text, c);
 
-	if (c->n_pssh == 0 && strstr(pl_text, "#EXT-X-STREAM-INF") != NULL)
+	if (strstr(pl_text, "#EXT-X-STREAM-INF") != NULL)
 	{
-		/* master playlist: the pssh boxes live in the variant playlists */
-		char variants[4][CENC_HLS_URL_SIZE];
+		/* master playlist: the pssh boxes live in the variant playlists, and an
+		 * audio rendition can be protected with its own key, so scan all of
+		 * them instead of stopping at the first one that carries a pssh */
+		char variants[CENC_MAX_CANDIDATES][CENC_HLS_URL_SIZE];
 		int n_var = 0;
 		const char *p = pl_text;
 
-		while (*p != '\0' && n_var < 4)
+		while (*p != '\0')
 		{
 			const char *eol = strchr(p, '\n');
 			size_t len = (eol != NULL) ? (size_t)(eol - p) : strlen(p);
@@ -813,8 +863,9 @@ static int collect_from_hls(const char *uri, CencCollect_t *c)
 				break;
 			p = eol + 1;
 		}
+		hls_collect_audio_uris(pl_text, variants, &n_var, uri);
 
-		for (i = 0; i < n_var && c->n_pssh == 0; i++)
+		for (i = 0; i < n_var; i++)
 		{
 			char *vt = NULL;
 			size_t vl = 0;
@@ -1595,16 +1646,33 @@ int32_t container_drmhandler_resolve(const char *source_uri, const char *drmhand
 		hdrs = build_license_header_lines(params, &n_hdrs);
 		ffmpeg_printf(2, "container drmhandler: %zu custom license header(s) configured\n", n_hdrs);
 
-		/* try each collected box in turn until one yields keys: multi-DRM manifests
-		 * carry one pssh per DRM system and only the widevine one can be licensed */
-		for (i = 0; i < collect.n_pssh && n_resolved == 0; i++)
+		/* license every widevine box: audio and video can be protected with
+		 * separate keys, so the first box that yields keys is not the last.
+		 * A box whose key ids are all resolved already is skipped (a redundant
+		 * request); a box without key ids is still licensed. Non-widevine boxes
+		 * (multi-DRM manifests) are ignored. */
+		for (i = 0; i < collect.n_pssh; i++)
 		{
 			const CencPssh_t *e = &collect.pssh[i];
 			drm_wv_key_t *wkeys = NULL;
 			size_t n_keys = 0, k;
+			int unresolved = 0;
 
 			if (strcmp(e->system_id, "edef8ba979d64acea3c827dcd51d21ed") != 0)
 				continue;   /* not a widevine box */
+
+			for (k = 0; k < (size_t)e->n_kids && unresolved == 0; k++)
+			{
+				int found = 0, j;
+
+				for (j = 0; j < n_resolved; j++)
+					if (kid_eq(resolved[j].kid, e->kids[k]))
+						found = 1;
+				if (!found)
+					unresolved = 1;
+			}
+			if (e->n_kids > 0 && unresolved == 0)
+				continue;   /* every key id of this box is resolved already */
 
 			if (container_drm_resolve(wv_device, e->pssh_b64, license_url,
 			                          (const char *const *)hdrs, n_hdrs,
