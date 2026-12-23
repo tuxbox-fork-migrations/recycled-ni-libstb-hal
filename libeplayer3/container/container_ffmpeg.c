@@ -28,6 +28,7 @@
 /* ***************************** */
 #include "debug.h"
 #include "container_drmhandler.h"
+#include "container_drm_cdm.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -111,6 +112,8 @@ static int32_t hasPlayThreadStarted = 0;
 static AVFormatContext *avContextTab[IPTV_AV_CONTEXT_MAX_NUM] = {NULL, NULL};
 #ifdef USE_CUSTOM_IO
 static int32_t use_custom_io[IPTV_AV_CONTEXT_MAX_NUM] = {0, 0};
+/* the Widevine CDM of an input, instead of keys for ffmpeg */
+static ContainerDrmCdm_t *cdmTab[IPTV_AV_CONTEXT_MAX_NUM] = {NULL, NULL};
 #endif
 static AVDictionary *g_avio_opts = NULL;
 
@@ -2831,7 +2834,15 @@ static void FFMPEGThread(Context_t *context)
 				hal_info("[container_ffmpeg] no packet for more than %u s, read ended (%d)\n", readStallActiveMs / 1000, ffmpegStatus);
 			}
 			readStallActiveMs = 0;
+			int32_t undecryptable = ffmpegStatus == 0 && cdmTab[cAVIdx] != NULL &&
+				container_drm_cdm_decrypt(cdmTab[cAVIdx], &packet) < 0;
 			getMutex(__FILE__, __FUNCTION__, __LINE__);
+			if (undecryptable)
+			{
+				wrapped_packet_unref(&packet);
+				releaseMutex(__FILE__, __FUNCTION__, __LINE__);
+				continue;
+			}
 			/* a jump the packet predates: one made while reading
 			 * (PlaybackSeek, a new stamp), or a seek asked for and not
 			 * carried out yet, also one asked for before the read, such
@@ -4054,12 +4065,21 @@ int32_t container_ffmpeg_init_av_context(Context_t *context, char *filename, uin
 	readStallLimitMs[AVIdx] = 0;
 	track_ids_reset(AVIdx);
 
+	const char *cdmParameters = NULL;
 	if (context->playback && !context->playback->decryptionKeys[0])
 	{
 		const char *drmhandlerParameters = context->playback->drmhandlerParameters[0] ?
 		                            context->playback->drmhandlerParameters : getenv("LIBEPLAYER3_DRMHANDLER_PARAMETERS");
 
-		if (drmhandlerParameters != NULL && drmhandlerParameters[0] != '\0')
+		/* a CDM on the box comes first: it takes the licenses and decrypts
+		 * the packets, once the streams are known; the device file is only
+		 * for boxes without one */
+		if (drmhandlerParameters != NULL && drmhandlerParameters[0] != '\0' &&
+			container_drm_cdm_present())
+		{
+			cdmParameters = drmhandlerParameters;
+		}
+		else if (drmhandlerParameters != NULL && drmhandlerParameters[0] != '\0')
 		{
 			char fetchedKeys[sizeof(context->playback->decryptionKeys)] = "";
 			int32_t nkeys = container_drmhandler_resolve(filename, drmhandlerParameters,
@@ -4556,6 +4576,23 @@ int32_t container_ffmpeg_init_av_context(Context_t *context, char *filename, uin
 		}
 		context->playback->openStartTimeUs = 0;
 		mpegts_latm_codec_fix(avContextTab[AVIdx]);
+	}
+
+	if (cdmParameters != NULL && avContextTab[AVIdx] != NULL)
+	{
+		if (container_drm_cdm_open(&cdmTab[AVIdx], avContextTab[AVIdx], filename, cdmParameters,
+			interrupt_cb, context->playback) < 0)
+		{
+			/* nothing of it could be shown */
+			const char *msg = "no Widevine license";
+
+			context->playback->lastOpenErrorCode = AVERROR(EACCES);
+			snprintf(context->playback->lastOpenErrorMessage, PLAYBACK_LAST_ERROR_MSG_SIZE, "%s", msg);
+			av_dict_free(&avio_opts);
+			if (!use_custom_io[AVIdx])
+				avformat_close_input(&avContextTab[AVIdx]);
+			return cERR_CONTAINER_FFMPEG_OPEN;
+		}
 	}
 //for buffered io
 	if (avContextTab[AVIdx] != NULL && avContextTab[AVIdx]->pb != NULL && !context->playback->isTSLiveMode)
@@ -6012,6 +6049,11 @@ static void container_ffmpeg_release(void)
 	for (i = 0; i < IPTV_AV_CONTEXT_MAX_NUM; i += 1)
 	{
 		track_ids_reset(i);
+		if (cdmTab[i] != NULL)
+		{
+			container_drm_cdm_close(cdmTab[i]);
+			cdmTab[i] = NULL;
+		}
 		if (avContextTab[i] != NULL)
 		{
 #ifdef USE_CUSTOM_IO

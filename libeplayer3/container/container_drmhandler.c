@@ -1731,3 +1731,69 @@ int32_t container_drmhandler_resolve(const char *source_uri, const char *drmhand
 	free(keys);
 	return n_usable > 0 ? n_usable : 1;
 }
+
+static char *param_str(const char *drmhandler_parameters, const char *name)
+{
+	JVal *params;
+	const JVal *v;
+	char *str = NULL;
+
+	if (drmhandler_parameters == NULL || drmhandler_parameters[0] == '\0')
+		return NULL;
+	params = json_parse(drmhandler_parameters, strlen(drmhandler_parameters));
+	if (params != NULL && params->type == JV_OBJ) {
+		v = jobj_get(params, name);
+		if (v != NULL && v->type == JV_STR && v->str != NULL && v->str[0] != '\0')
+			str = strdup(v->str);
+	}
+	json_free(params);
+	return str;
+}
+
+int32_t container_drmhandler_license_params(const char *drmhandler_parameters, char **url,
+                                            char ***headers, size_t *n_headers)
+{
+	JVal *params;
+
+	*headers = NULL;
+	*n_headers = 0;
+	*url = param_str(drmhandler_parameters, "license_url");
+	if (*url == NULL) {
+		ffmpeg_printf(2, "container drmhandler: no license_url in the drmhandler parameters\n");
+		return -1;
+	}
+	params = json_parse(drmhandler_parameters, strlen(drmhandler_parameters));
+	*headers = build_license_header_lines(params, n_headers);
+	json_free(params);
+	return 0;
+}
+
+void container_drmhandler_widevine_boxes(const char *source_uri,
+                                         void (*box_cb)(void *opaque, const uint8_t *box, size_t size),
+                                         void *opaque)
+{
+	CencCollect_t *c;
+	char ext[8];
+	int i;
+
+	if (source_uri == NULL || !uri_ext_copy(source_uri, ext, sizeof(ext)))
+		return;
+	c = calloc(1, sizeof(*c));
+	if (c == NULL)
+		return;
+	if (strcmp(ext, "mpd") == 0)
+		collect_from_dash(source_uri, c);
+	else if (strcmp(ext, "m3u") == 0 || strcmp(ext, "m3u8") == 0)
+		collect_from_hls(source_uri, c);
+	for (i = 0; i < c->n_pssh; i++) {
+		uint8_t box[CENC_PSSH_RAW_MAX];
+		int len;
+
+		if (strcmp(c->pssh[i].system_id, "edef8ba979d64acea3c827dcd51d21ed") != 0)
+			continue;
+		len = av_base64_decode(box, c->pssh[i].pssh_b64, sizeof(box));
+		if (len > 0)
+			box_cb(opaque, box, (size_t)len);
+	}
+	free(c);
+}

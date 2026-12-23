@@ -26,6 +26,10 @@
  *     "license_headers": [ {"User-Agent":"<agent>"}, ... ] }
  *
  * wv_device and license_url are required, license_headers is optional.
+ *
+ * With Google's CDM on the box (container_drm_cdm.h) the player takes that and
+ * never reads wv_device, which may be left out then; the device file is only
+ * for boxes without a CDM.
  */
 
 /*
@@ -43,5 +47,15 @@
  */
 int32_t container_drmhandler_resolve(const char *source_uri, const char *drmhandler_parameters,
                                     char *keys_out, size_t keys_out_size);
+
+/* license_url and the "Name: value" lines of license_headers, all of them
+ * malloc'ed (the lines, their array and the url); < 0 without a license_url */
+int32_t container_drmhandler_license_params(const char *drmhandler_parameters, char **url,
+                                            char ***headers, size_t *n_headers);
+
+/* hands over each Widevine pssh box of a playlist or manifest */
+void container_drmhandler_widevine_boxes(const char *source_uri,
+                                         void (*box_cb)(void *opaque, const uint8_t *box, size_t size),
+                                         void *opaque);
 
 #endif
