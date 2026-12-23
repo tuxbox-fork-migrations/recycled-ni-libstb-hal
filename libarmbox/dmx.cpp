@@ -513,10 +513,11 @@ bool cDemux::pesFilter(const unsigned short _pid)
 	p_flt.output = DMX_OUT_DECODER;
 	p_flt.flags = 0;
 
+	const int dec = decoder < 0 ? num : decoder;
 	switch (dmx_type)
 	{
 		case DMX_VIDEO_CHANNEL:
-			switch (num)
+			switch (dec)
 			{
 				case 0: p_flt.pes_type = DMX_PES_VIDEO0; break;
 				case 1: p_flt.pes_type = DMX_PES_VIDEO1; break;
@@ -526,7 +527,7 @@ bool cDemux::pesFilter(const unsigned short _pid)
 			}
 			break;
 		case DMX_AUDIO_CHANNEL:
-			switch (num)
+			switch (dec)
 			{
 				case 0: p_flt.pes_type = DMX_PES_AUDIO0; break;
 				case 1: p_flt.pes_type = DMX_PES_AUDIO1; break;
@@ -548,7 +549,7 @@ bool cDemux::pesFilter(const unsigned short _pid)
 			p_flt.output = DMX_OUT_TSDEMUX_TAP;
 			break;
 		case DMX_PCR_ONLY_CHANNEL:
-			switch (num)
+			switch (dec)
 			{
 				case 0: p_flt.pes_type = DMX_PES_PCR0; break;
 				case 1: p_flt.pes_type = DMX_PES_PCR1; break;

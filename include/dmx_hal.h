@@ -110,6 +110,10 @@ class cDemux
 		bool addPid(unsigned short pid);
 		void getSTC(int64_t *STC);
 		int getUnit(void);
+		/* the decoder (videoN / audioN) the unit feeds; without it the
+		 * one of the unit's own number. For a unit of a demux pool,
+		 * whose number says nothing about the decoder. */
+		void SetDecoder(int n) { decoder = n; };
 		static bool SetSource(int unit, int source);
 		static int GetSource(int unit);
 		/* Mark a unit as already source-bound externally so the next
@@ -123,6 +127,7 @@ class cDemux
 	private:
 		void removePid(unsigned short Pid); /* needed by cRecord class */
 		int num;
+		int decoder = -1;
 		int fd;
 		int buffersize;
 		uint16_t pid;
