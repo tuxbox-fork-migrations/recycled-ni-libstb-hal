@@ -122,6 +122,7 @@ class cDemux
 		 * when DVR-loopback or another non-FRONT source has been
 		 * configured directly via raw ioctl. */
 		static void markSourceInitialized(int unit);
+		static bool RenewSource(int source); /* once another frontend has taken its number */
 		int getFD(void) { return fd; }; /* needed by cPlayback class */
 		cDemux(int num = 0);
 		~cDemux();
